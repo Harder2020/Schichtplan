@@ -530,7 +530,7 @@ function rateProblem(e){
 }
 
 /* ---------- Ansichten ---------- */
-let planNote="";
+let planNote="", calNote="";
 const openYears={};
 document.addEventListener("toggle",e=>{const y=e.target.dataset?.year;if(y)openYears[y]=e.target.open},true);
 let tab="schicht", planMonth=monthKey(Date.now()), viewMonth=monthKey(Date.now()), invMonth=(()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return monthKey(d)})();
@@ -571,6 +571,8 @@ plan(){
   return `<h1>Schichtplan</h1>
   <div class="card"><h2>Schicht eintragen</h2><div class="row"><label>Datum<input type="date" id="pDate" value="${dayKey(Date.now())}"></label><label>Von<input type="time" id="pFrom"></label><label>Bis<input type="time" id="pTo"></label><label>Wöchentlich wiederholen<select id="pRep"><option value="1">nein</option><option value="2">2 Wochen</option><option value="4">4 Wochen</option><option value="8">8 Wochen</option><option value="13">13 Wochen</option></select></label></div>
   <button class="pri" data-act="saveplan">Schicht speichern</button><p id="planMsg" class="mute" role="status">${esc(planNote)}</p></div>
+  <div class="card"><h2>Erinnerung aufs Handy</h2><p class="mute">Trägt kommende Schichten in deinen Kalender ein, mit Hinweis 1 Stunde vorher. Gelöschte oder geänderte Schichten musst du dort selbst entfernen.</p>
+  <div class="row"><button class="pri" data-act="cal">Neue Schichten in den Kalender</button><button data-act="calall">Alle erneut</button></div><p id="calMsg" class="mute" role="status">${esc(calNote)}</p></div>
   <div class="card"><h2>Meine Schichten</h2><label>Monat<input type="month" id="planMonth" value="${planMonth}"></label>
   ${list.map(p=>`<div class="line"><span><b>${new Date(p.date+"T12:00").toLocaleDateString("de-DE",{weekday:"short"})} ${deDate(p.date)}</b><br>${p.from} bis ${p.to} Uhr · ${dur(span(p).end-span(p).start)} h</span><span><button class="del" data-act="delplan" data-v="${p.id}">Löschen</button></span></div>`).join("")||'<p class="mute">In diesem Monat ist noch nichts eingeteilt.</p>'}
   ${list.length?`<div class="line total"><span>${list.length} Schicht${list.length>1?"en":""}</span><span>${dur(total)} h</span></div>`:""}</div>`;
@@ -751,6 +753,7 @@ const ACT={
     if(!keys.length){$("#wipeMsg").textContent="Bitte zuerst etwas ankreuzen.";return}
     confirmDialog("Ausgewählte Daten endgültig löschen? Das lässt sich nicht rückgängig machen.","Löschen",()=>{for(const k of keys)db[k]=k==="adj"?{}:[];save();render();$("#wipeMsg").textContent="Gelöscht."});
   },
+  cal(){exportCalendar(false)}, calall(){exportCalendar(true)},
   resetadj(){delete db.adj[invMonth];save();render()},
   delplan(v){confirmDialog("Geplante Schicht löschen?","Löschen",()=>{db.plan=db.plan.filter(x=>x.id!==v);save();render()})},
   invoice:createInvoice,
@@ -763,6 +766,17 @@ async function deliver(blob,name){
     try{await navigator.share({files:[file]});return}catch(e){if(e.name==="AbortError")return}
   }
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+
+/* ---------- Kalender ---------- */
+function exportCalendar(all){
+  const list=db.plan.filter(p=>span(p).start>Date.now()&&(all||!p.inCal));
+  if(!list.length){$("#calMsg").textContent="Keine neuen kommenden Schichten.";return}
+  const z=t=>new Date(t).toISOString().replace(/[-:]|\.\d{3}/g,"");
+  const ics=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Schichtplan//DE","CALSCALE:GREGORIAN",...list.flatMap(p=>{const x=span(p);return ["BEGIN:VEVENT","UID:"+p.id+"@schichtplan","DTSTAMP:"+z(Date.now()),"DTSTART:"+z(x.start),"DTEND:"+z(x.end),"SUMMARY:Schicht","BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:Schicht beginnt in 1 Stunde","TRIGGER:-PT1H","END:VALARM","END:VEVENT"]}),"END:VCALENDAR",""].join("\r\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([ics],{type:"text/calendar"}));a.download="schichten.ics";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  list.forEach(p=>p.inCal=true);save();
+  calNote=`Kalenderdatei mit ${list.length} Schicht${list.length>1?"en":""} erstellt. Öffnen und „Hinzufügen“ wählen.`;render();calNote="";
 }
 
 /* ---------- PDF ---------- */
