@@ -45,6 +45,21 @@ nav button[aria-current=page]{color:var(--acc);font-weight:700;box-shadow:inset 
 dialog{width:min(520px,calc(100% - 24px));max-height:88vh;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:18px}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 [hidden]{display:none!important}
+/* Handy: iOS-Datumsfelder begrenzen, Felder untereinander, Leiste zweizeilig */
+input,select{display:block;max-width:100%;min-height:46px}
+input[type=date],input[type=time],input[type=month],input[type=datetime-local]{-webkit-appearance:none;appearance:none;width:100%;min-width:0;text-align:left}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=checkbox],input[type=radio]{display:inline-block;min-height:22px}
+button{min-height:44px;touch-action:manipulation}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+nav button,nav button[data-v=archiv]{font-size:.8rem;padding:6px 4px;min-height:46px}
+.line>span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:560px){
+  body{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+  .row{flex-direction:column;flex-wrap:nowrap}.row>*{flex:none;width:100%}
+  .line>span:last-child{flex:none;max-width:55%}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 </style>
 </head>
 <body>
