@@ -484,7 +484,13 @@ try{const r=localStorage.getItem(KEY); if(r) db=Object.assign(blank(),JSON.parse
 if(!db.settings.rates||typeof db.settings.rates!=="object") db.settings.rates={};
 if(!db.settings.fees||typeof db.settings.fees!=="object") db.settings.fees={};
 if(!db.invoices) db.invoices=[]; if(!db.adj) db.adj={};
-const VERSION="17.12.2026 Nr. 3";
+const VERSION="17.12.2026 Nr. 4";
+/* Alle Felder der Einstellungen aus der Seite lesen und speichern */
+function collectSettings(){
+  document.querySelectorAll("[data-set]").forEach(el=>{db.settings[el.dataset.set]=el.type==="checkbox"?el.checked:el.value});
+  document.querySelectorAll("[data-rate]").forEach(el=>{db.settings.rates[el.dataset.rate]=el.value});
+  document.querySelectorAll("[data-fee]").forEach(el=>{db.settings.fees[el.dataset.fee]=el.value});
+}
 function save(){
   try{const j=JSON.stringify(db);localStorage.setItem(KEY,j);storageOk=localStorage.getItem(KEY)===j}catch(e){storageOk=false}
   const st=document.getElementById("saveState");
@@ -716,7 +722,7 @@ einstellungen(){
   <div class="card"><h2>Meine Daten</h2>${f("name","Vor- und Nachname")}${f("addr","Anschrift",1)}${f("email","E-Mail")}${f("taxId","Steuernummer / USt-IdNr.")}</div>
   <div class="card"><h2>Auszahlung an</h2>${f("holder","Kontoinhaber")}${f("iban","IBAN / Kontonummer")}${f("bic","BIC / SWIFT")}${f("bank","Bank")}${f("otherPay","Alternative (z. B. Wise, PayPal)")}</div>
   <div class="card"><h2>Kunde (Agentur)</h2>${f("cName","Name der Agentur")}${f("cAddr","Anschrift",1)}${f("cEmail","E-Mail")}${f("cTax","USt-IdNr. / Steuernummer")}</div>
-  <p id="saveState" class="mute" role="status">Bereit</p>
+  <div class="card"><button class="pri big" data-act="savesettings">Einstellungen speichern</button><p id="saveState" class="mute" role="status">Änderungen werden auch automatisch gespeichert.</p></div>
   <div class="card"><h2>Gebühren der Plattformen</h2><p class="mute">Prozent, die vom Brutto-Umsatz abgezogen werden. Gilt für neu eingetragene Umsätze. Bereits gespeicherte bleiben, wie sie sind.</p>
   <div class="row">${PLATFORMS.map(p=>`<label>${p}<input inputmode="decimal" data-fee="${esc(p)}" value="${esc(v.fees?.[p]??"20")}"></label>`).join("")}</div></div>
   <div class="card"><h2>Provision</h2>
@@ -728,6 +734,7 @@ einstellungen(){
   <p class="mute">Monat ${invMonth.split("-").reverse().join("/")}: ${c.tier?`Stufe ab ${num(c.tier[0],0)} $ erreicht, ${num(c.tier[1],0)} € brutto`:"noch keine Stufe erreicht"}</p>
   <div class="wrap"><table><tr><th>Netto-Umsatz ab</th><th>Bonus brutto</th></tr>${[...TIERS].reverse().map(t=>`<tr><td>${num(t[0],0)} $</td><td>${num(t[1],0)} €</td></tr>`).join("")}</table></div></div>
   <div class="card"><h2>Sonstiges</h2>${f("note","Hinweistext auf der Rechnung (z. B. Steuerhinweis, Zahlungsziel)",1)}<label>Toleranz beim SOLL/IST-Abgleich (Minuten)<input type="number" min="0" data-set="tol" value="${esc(v.tol)}"></label></div>
+  <div class="card"><button class="pri big" data-act="savesettings">Einstellungen speichern</button></div>
   <div class="card"><h2>Daten löschen</h2><p class="mute">Zum Beispiel nach dem Ausprobieren. Deine Rechnungsdaten und die der Agentur bleiben erhalten.</p>
   <label class="check"><input type="checkbox" class="wipe" value="shifts">Zeiten und Umsätze (${db.shifts.length})</label>
   <label class="check"><input type="checkbox" class="wipe" value="plan">Schichtplan (${db.plan.length})</label>
@@ -850,6 +857,7 @@ const ACT={
     <div class="line total"><span>Provision gesamt</span><span>${usd(Math.round(comm))}</span></div><p class="mute">Netto-Umsatz des Tages ${usd(net)}. Der Freibetrag von ${usd(al.free)} wird im Monat der Reihe nach aufgebraucht.</p>
     <p><button data-act="close" class="pri big">Schließen</button></p>`);
   },
+  savesettings(){collectSettings();save();render();confirmDialog(storageOk?"Gespeichert. Die Werte stehen jetzt dauerhaft in der App.":"Das Speichern wurde vom Browser blockiert. Bitte unten eine Sicherung speichern und mir Bescheid geben.","OK",()=>{})},
   resetadj(){delete db.adj[invMonth];save();render()},
   delplan(v){confirmDialog("Geplante Schicht löschen?","Löschen",()=>{db.plan=db.plan.filter(x=>x.id!==v);save();render()})},
   invoice:createInvoice,
@@ -1030,6 +1038,7 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{
   const el=e.target;
+  if(el.dataset&&(el.dataset.set||el.dataset.rate||el.dataset.fee)){collectSettings();save()}
   if(el.id==="planMonth"&&el.value){planMonth=el.value;render()}
   if(el.id==="viewMonth"&&el.value){viewMonth=el.value;render()}
   if(el.id==="invMonth"&&el.value){invMonth=el.value;render()}
@@ -1041,6 +1050,9 @@ document.addEventListener("change",e=>{
     el.value="";
   }
 });
+document.addEventListener("focusout",e=>{const d=e.target.dataset;if(d&&(d.set||d.rate||d.fee)){collectSettings();save()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&tab==="einstellungen"&&document.querySelector("[data-set]")){collectSettings();save()}});
+addEventListener("pagehide",()=>{if(tab==="einstellungen"&&document.querySelector("[data-set]")){collectSettings();save()}});
 function tick(){const s=open(),el=$("#clock");if(!s||!el)return;const x=Math.floor(workMs(s)/1000);el.textContent=pad(Math.floor(x/3600))+":"+pad(Math.floor(x/60)%60)+":"+pad(x%60)}
 setInterval(tick,1000);
 render();tick();
