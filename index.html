@@ -481,6 +481,7 @@ const Q_BONUS=1000;
 const blank=()=>({settings:{bonus:false,tol:10},shifts:[],plan:[],adj:{},invoices:[]});
 let db=blank(), storageOk=true;
 try{const r=localStorage.getItem(KEY); if(r) db=Object.assign(blank(),JSON.parse(r));}catch(e){storageOk=false}
+const startLS=db.savedAt||0; let startIDB=null;
 if(!db.settings.rates||typeof db.settings.rates!=="object") db.settings.rates={};
 if(!db.settings.fees||typeof db.settings.fees!=="object") db.settings.fees={};
 if(!db.invoices) db.invoices=[]; if(!db.adj) db.adj={};
@@ -492,9 +493,10 @@ function diag(){
   const el=document.getElementById("diag");if(!el)return;
   let ls="Fehler";try{localStorage.setItem("t","1");ls=localStorage.getItem("t")==="1"?"OK":"Fehler";localStorage.removeItem("t")}catch(e){}
   const mode=(navigator.standalone||matchMedia("(display-mode: standalone)").matches)?"Home-Symbol":"Browser";
-  el.textContent=`Geöffnet über: ${mode} · Speicher 1: ${ls} · Speicher 2: ${idbOk===null?"wird geprüft":idbOk?"OK":"Fehler"}`;
+  const t=x=>x?new Date(x).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"leer";
+  el.textContent=`Geöffnet über: ${mode} · Speicher 1: ${ls} · Speicher 2: ${idbOk===null?"wird geprüft":idbOk?"OK":"Fehler"} · Beim Start gefunden: Speicher 1 ${t(startLS)}, Speicher 2 ${startIDB===null?"…":t(startIDB)} · Zuletzt gespeichert: ${t(db.savedAt)}`;
 }
-const VERSION="17.12.2026 Nr. 5";
+const VERSION="17.12.2026 Nr. 6";
 /* Alle Felder der Einstellungen aus der Seite lesen und speichern */
 function collectSettings(){
   document.querySelectorAll("[data-set]").forEach(el=>{db.settings[el.dataset.set]=el.type==="checkbox"?el.checked:el.value});
@@ -870,7 +872,7 @@ const ACT={
     <div class="line total"><span>Provision gesamt</span><span>${usd(Math.round(comm))}</span></div><p class="mute">Netto-Umsatz des Tages ${usd(net)}. Der Freibetrag von ${usd(al.free)} wird im Monat der Reihe nach aufgebraucht.</p>
     <p><button data-act="close" class="pri big">Schließen</button></p>`);
   },
-  savesettings(){collectSettings();save();render();confirmDialog(storageOk?"Gespeichert. Die Werte stehen jetzt dauerhaft in der App.":"Das Speichern wurde vom Browser blockiert. Bitte unten eine Sicherung speichern und mir Bescheid geben.","OK",()=>{})},
+  savesettings(){collectSettings();save();render();confirmDialog(storageOk?"Gespeichert. Bitte die App noch ca. 10 Sekunden offen lassen, bevor du sie schließt.":"Das Speichern wurde vom Browser blockiert. Bitte unten eine Sicherung speichern und mir Bescheid geben.","OK",()=>{})},
   resetadj(){delete db.adj[invMonth];save();render()},
   delplan(v){confirmDialog("Geplante Schicht löschen?","Löschen",()=>{db.plan=db.plan.filter(x=>x.id!==v);save();render()})},
   invoice:createInvoice,
@@ -1064,14 +1066,15 @@ document.addEventListener("change",e=>{
   }
 });
 document.addEventListener("focusout",e=>{const d=e.target.dataset;if(d&&(d.set||d.rate||d.fee)){collectSettings();save()}});
-document.addEventListener("visibilitychange",()=>{if(document.hidden&&tab==="einstellungen"&&document.querySelector("[data-set]")){collectSettings();save()}});
-addEventListener("pagehide",()=>{if(tab==="einstellungen"&&document.querySelector("[data-set]")){collectSettings();save()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){if(tab==="einstellungen"&&document.querySelector("[data-set]"))collectSettings();save()}});
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+addEventListener("pagehide",()=>{if(tab==="einstellungen"&&document.querySelector("[data-set]"))collectSettings();save()});
 function tick(){const s=open(),el=$("#clock");if(!s||!el)return;const x=Math.floor(workMs(s)/1000);el.textContent=pad(Math.floor(x/3600))+":"+pad(Math.floor(x/60)%60)+":"+pad(x%60)}
 setInterval(tick,1000);
 render();tick();
 idbGet().then(j=>{
-  if(!j) return;
-  const o=JSON.parse(j); idbOk=true;
+  if(!j){startIDB=0;diag();return}
+  const o=JSON.parse(j); idbOk=true; startIDB=o.savedAt||0;
   if((o.savedAt||0)>(db.savedAt||0)&&Array.isArray(o.shifts)){db=Object.assign(blank(),o);if(!db.settings.rates)db.settings.rates={};if(!db.settings.fees)db.settings.fees={};if(!db.invoices)db.invoices=[];if(!db.adj)db.adj={};
     if(!document.querySelector("dialog[open]")&&!document.activeElement?.dataset?.set&&!document.activeElement?.dataset?.rate&&!document.activeElement?.dataset?.fee){render()}}
   diag();
