@@ -34,6 +34,11 @@ button.del{color:var(--bad);padding:6px 10px;font-size:.85rem}
 .total{font-weight:700;font-size:1.15rem}
 .day{border-top:1px solid var(--line);padding:12px 0}.head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}.pair{display:grid;grid-template-columns:56px 1fr;gap:6px;align-items:center;font-variant-numeric:tabular-nums}.pair button{padding:5px 10px}
 summary{cursor:pointer;padding:2px 0}h2.month{margin:14px 0 4px;color:var(--mute)}.acts{display:flex;gap:6px;flex:none}.acts button{padding:7px 11px}
+.calhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.calhead b{text-transform:capitalize}.calhead button{width:46px;font-size:1.3rem;padding:4px}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.wd{text-align:center;font-size:.75rem;color:var(--mute);padding:4px 0}
+.cd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;aspect-ratio:1/1;min-height:0;padding:2px;border-radius:9px;border:1px solid transparent;font-size:.95rem;color:var(--mute);background:none;min-width:0}
+.cd span{font-size:.62rem;font-variant-numeric:tabular-nums}
+.cd.on{background:var(--acc);color:var(--on);border-color:var(--acc);cursor:pointer}.cd.today{border-color:var(--ink)}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.9rem;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line);white-space:nowrap}th{color:var(--mute);font-weight:600}
 .tag{padding:2px 8px;border-radius:99px;font-size:.8rem;background:var(--soft)}.tag.warn{background:var(--warnbg);color:var(--warn)}.tag.bad{background:var(--badbg);color:var(--bad)}
@@ -51,11 +56,12 @@ input[type=date],input[type=time],input[type=month],input[type=datetime-local]{-
 input::-webkit-date-and-time-value{text-align:left;margin:0}
 input[type=checkbox],input[type=radio]{display:inline-block;min-height:22px}
 button{min-height:44px;touch-action:manipulation}
-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 nav button,nav button[data-v=archiv]{font-size:.8rem;padding:6px 4px;min-height:46px}
 .line>span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:360px){nav button,nav button[data-v=archiv]{font-size:.66rem;padding:6px 1px}}
 @media (max-width:560px){
-  body{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+  body{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
   .row{flex-direction:column;flex-wrap:nowrap}.row>*{flex:none;width:100%}
   .line>span:last-child{flex:none;max-width:55%}
   .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -468,13 +474,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 <script>
 "use strict";
 const PLATFORMS=["4 based","anne desire","anne of free","anne of vip","maloum"];
-const RATE_H=10, FEE=0.20, FREE=250000, PROV=0.15;
+const RATE_H=10, FEE=0.20, FREE_DEFAULT=250000, RATE_DEFAULT=0.15;
 const TIERS=[[40000,2000],[35000,1500],[30000,1000],[25000,750],[20000,500],[14000,200]];
 const KEY="laura_schicht_v1";
 const Q_BONUS=1000;
 const blank=()=>({settings:{bonus:false,tol:10},shifts:[],plan:[],adj:{},invoices:[]});
 let db=blank(), storageOk=true;
 try{const r=localStorage.getItem(KEY); if(r) db=Object.assign(blank(),JSON.parse(r));}catch(e){storageOk=false}
+if(!db.settings.rates||typeof db.settings.rates!=="object") db.settings.rates={};
+if(!db.invoices) db.invoices=[]; if(!db.adj) db.adj={};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db));storageOk=true}catch(e){storageOk=false;alert("Speichern fehlgeschlagen. Bitte Datensicherung exportieren.")}}
 
 /* ---------- Helfer ---------- */
@@ -497,23 +505,47 @@ const dur=ms=>{const m=Math.round(ms/60000);return Math.floor(m/60)+":"+pad(m%60
 const sumSales=(list,p)=>list.filter(x=>!p||x.p===p).reduce((a,x)=>a+x.net,0);
 
 /* ---------- Abrechnung ---------- */
+/* Einstellungen: Freibetrag und Provision je Plattform */
+function getFree(){const v=parseAmount(db.settings.free??"");return v>=0?Math.round(v*100):FREE_DEFAULT}
+function getRate(p){const v=parseAmount(db.settings.rates?.[p]??"");return v>=0&&v<=100?v/100:RATE_DEFAULT}
+const avgRate=()=>PLATFORMS.reduce((a,p)=>a+getRate(p),0)/PLATFORMS.length;
+const pct=r=>num(Math.round(r*10000)/100,2).replace(/,00$/,"").replace(/(,\d)0$/,"$1")+" %";
+/* Der Freibetrag wird der Reihe nach (Schicht, Uhrzeit) aufgebraucht; danach zählt jeder Umsatz mit dem Satz seiner Plattform. */
+function allocate(month){
+  const free=getFree(); let left=free; const map={}, byP={};
+  const shifts=db.shifts.filter(s=>monthKey(s.start)===month).sort((a,b)=>a.start-b.start);
+  for(const s of shifts) for(const x of [...s.sales].sort((a,b)=>a.ts-b.ts)){
+    const used=Math.min(x.net,left); left-=used;
+    const base=x.net-used, comm=base*getRate(x.p);
+    map[x.id]={base,comm};
+    const t=byP[x.p]??={p:x.p,net:0,base:0,comm:0}; t.net+=x.net; t.base+=base; t.comm+=comm;
+  }
+  return {free,map,byP:Object.values(byP)};
+}
 function calc(month){
   const shifts=db.shifts.filter(s=>s.end&&monthKey(s.start)===month);
   const ms=shifts.reduce((a,s)=>a+workMs(s),0);
   const h=Math.round(hours(ms)*100)/100;
   const sales=db.shifts.filter(s=>monthKey(s.start)===month).flatMap(s=>s.sales);
   const rev=sumSales(sales);
-  const base=Math.max(0,rev-FREE);
-  const prov=Math.round(base*PROV);
+  const al=allocate(month);
+  const base=al.byP.reduce((a,t)=>a+t.base,0);
+  const prov=Math.round(al.byP.reduce((a,t)=>a+t.comm,0));
+  const rates=[...new Set(al.byP.filter(t=>t.base>0).map(t=>getRate(t.p)))];
+  const rateTxt=rates.length===1?pct(rates[0]):rates.length?"je Plattform":pct(avgRate());
+  const blend=base>0?prov/base:avgRate();
   const tier=TIERS.find(t=>rev>=t[0]*100)||null;
-  return {h,pay:Math.round(h*RATE_H*100),rev,sales,base,prov,tier,running:db.shifts.some(s=>!s.end&&monthKey(s.start)===month)};
+  return {h,pay:Math.round(h*RATE_H*100),rev,sales,base,prov,tier,free:al.free,rateTxt,blend,alloc:al,running:db.shifts.some(s=>!s.end&&monthKey(s.start)===month)};
 }
+/* Provision für einen von Hand geänderten Umsatz: gleicher Mischsatz wie im Monat */
+function provFor(rev,c){return rev===c.rev?c.prov:Math.round(Math.max(0,rev-c.free)*c.blend)}
 /* Werte für die Rechnung: berechnet, bei Bedarf von Hand überschrieben */
 function billing(month){
   const c=calc(month), a=db.adj[month]||{};
   const h=a.h??c.h, rev=a.rev??c.rev;
-  const autoProv=Math.round(Math.max(0,rev-FREE)*PROV), prov=a.prov??autoProv;
-  return {...c,h,rev,prov,pay:Math.round(h*RATE_H*100),base:Math.max(0,rev-FREE),tier:TIERS.find(t=>rev>=t[0]*100)||null,
+  const autoProv=provFor(rev,c), prov=a.prov??autoProv;
+  return {...c,h,rev,prov,pay:Math.round(h*RATE_H*100),base:Math.max(0,rev-c.free),tier:TIERS.find(t=>rev>=t[0]*100)||null,
+    byP:rev===c.rev?c.alloc.byP:null,
     provManual:a.prov!=null&&a.prov!==autoProv,changed:a.h!=null||a.rev!=null||a.prov!=null,calc:c};
 }
 const quarterName=m=>"Q"+Math.ceil(+m.slice(5)/3)+" "+m.slice(0,4);
@@ -545,11 +577,11 @@ function rateProblem(e){
 }
 
 /* ---------- Ansichten ---------- */
-let planNote="", calNote="";
+let planNote="", calNote="", kalMonth=monthKey(Date.now());
 const openYears={};
 document.addEventListener("toggle",e=>{const y=e.target.dataset?.year;if(y)openYears[y]=e.target.open},true);
 let tab="schicht", planMonth=monthKey(Date.now()), viewMonth=monthKey(Date.now()), invMonth=(()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return monthKey(d)})();
-const TABS=[["schicht","Schicht"],["plan","Schichtplan"],["zeiten","Zeiten"],["rechnung","Rechnung"],["archiv","Erstellte Rechnungen"],["einstellungen","Einstellungen"]];
+const TABS=[["schicht","Schicht"],["plan","Schichtplan"],["kalender","Kalender"],["zeiten","Zeiten"],["rechnung","Rechnung"],["archiv","Erstellte Rechnungen"],["einstellungen","Einstellungen"]];
 function render(){
   $("#nav").innerHTML=TABS.map(([k,l])=>`<button data-act="tab" data-v="${k}" ${tab===k?'aria-current="page"':""}>${l}</button>`).join("");
   $("#app").innerHTML=(storageOk?"":'<div class="msg">Dieser Browser speichert nichts. Bitte nicht im privaten Modus öffnen.</div>')+VIEWS[tab]();
@@ -571,7 +603,7 @@ schicht(){
   if(!s){
     const m=calc(monthKey(Date.now()));
     return `<h1>Schicht</h1><div class="card center"><p class="mute">Du bist ausgeloggt.</p><button class="pri big" data-act="login">Login</button></div>${nextCard()}
-    <div class="card"><h2>Dieser Monat</h2><div class="line"><span>Arbeitszeit</span><span>${num(m.h)} h</span></div><div class="line"><span>Netto-Umsatz</span><span>${usd(m.rev)}</span></div><div class="line"><span>${m.rev<FREE?"Bis zur Provision":"Provision (15 %)"}</span><span>${m.rev<FREE?usd(FREE-m.rev):usd(m.prov)}</span></div></div>`;
+    <div class="card"><h2>Dieser Monat</h2><div class="line"><span>Arbeitszeit</span><span>${num(m.h)} h</span></div><div class="line"><span>Netto-Umsatz</span><span>${usd(m.rev)}</span></div><div class="line"><span>${m.rev<m.free?"Bis zur Provision":"Provision ("+m.rateTxt+")"}</span><span>${m.rev<m.free?usd(m.free-m.rev):usd(m.prov)}</span></div></div>`;
   }
   const paused=(s.pauses||[]).some(p=>!p[1]);
   return `<h1>Schicht läuft</h1><div class="card center"><p class="mute">Login um ${hm(s.start)} Uhr${paused?" · <b>Pause</b>":""}</p><div class="clock" id="clock">00:00:00</div>
@@ -634,12 +666,29 @@ rechnung(){
   ${c.changed?`<div class="msg">Von Hand angepasst. Erfasst sind ${num(c.calc.h)} h, ${usd(c.calc.rev)} Umsatz und ${usd(c.calc.prov)} Provision. <button data-act="resetadj">Zurück auf erfasste Werte</button></div>`:""}
   <div class="line"><span>Arbeitszeit ${num(c.h)} h × 10,00 €</span><span>${eur(c.pay)}</span></div>
   <div class="line"><span>Netto-Umsatz</span><span>${usd(c.rev)}</span></div>
-  <div class="line"><span>Provision${c.provManual?" (von Hand)":" (15 % ab 2.500 $)"}</span><span>${usd(c.prov)}</span></div>
+  <div class="line"><span>Provision${c.provManual?" (von Hand)":" ("+c.rateTxt+" ab "+usd(c.free)+")"}</span><span>${usd(c.prov)}</span></div>
   <div class="line"><span>Bonus ${c.tier?"(ab "+num(c.tier[0],0)+" $)":""}${c.tier&&!db.settings.bonus?" – nicht auf der Rechnung":""}</span><span>${c.tier?eur(c.tier[1]*100):"keiner"}</span></div>
   <div class="line total"><span>Euro-Betrag ohne Provision</span><span>${eur(c.pay+(b?c.tier[1]*100:0))}</span></div>
   <p class="mute">Stunden, Umsatz und Provision kannst du im nächsten Schritt anpassen. Die Provision wird zum EZB-Kurs umgerechnet. Außerdem wird nach dem Quartalsbonus gefragt.</p></div>
   <div class="card"><div class="row"><label>Rechnungsnummer<input id="invNo" value="${esc(invMonth)}-01"></label><label>Rechnungsdatum<input value="${deDate(dayKey(Date.now()))}" disabled></label></div>
   <button class="pri big" data-act="invoice">Rechnung erstellen</button><p id="invMsg" class="mute" role="status"></p></div>`;
+},
+kalender(){
+  const [y,m]=kalMonth.split("-").map(Number), first=new Date(y,m-1,1), n=new Date(y,m,0).getDate(), off=(first.getDay()+6)%7, today=dayKey(Date.now());
+  const days={};
+  for(const s of db.shifts) if(monthKey(s.start)===kalMonth){const d=days[dayKey(s.start)]??={ms:0,rev:0,n:0};d.ms+=workMs(s);d.rev+=sumSales(s.sales);d.n++}
+  const c=calc(kalMonth);
+  const cells=[...Array(off).fill('<span></span>')];
+  for(let d=1;d<=n;d++){
+    const k=kalMonth+"-"+pad(d), w=days[k];
+    cells.push(w?`<button class="cd on ${k===today?"today":""}" data-act="calday" data-v="${k}" aria-label="${d}. mit Arbeit"><b>${d}</b><span>${dur(w.ms)}</span></button>`
+      :`<span class="cd ${k===today?"today":""}"><b>${d}</b></span>`);
+  }
+  const wd=["Mo","Di","Mi","Do","Fr","Sa","So"];
+  return `<h1>Kalender</h1><div class="card"><div class="calhead"><button data-act="calprev" aria-label="Vorheriger Monat">‹</button><b>${first.toLocaleDateString("de-DE",{month:"long",year:"numeric"})}</b><button data-act="calnext" aria-label="Nächster Monat">›</button></div>
+  <div class="calgrid">${wd.map(x=>`<span class="wd">${x}</span>`).join("")}${cells.join("")}</div>
+  <p class="mute">Markierte Tage hast du gearbeitet. Antippen zeigt Zeit und Provision.</p></div>
+  <div class="card"><h2>Monatssumme</h2><div class="line"><span>Gearbeitete Tage</span><span>${Object.keys(days).length}</span></div><div class="line"><span>Arbeitszeit</span><span>${num(c.h)} h</span></div><div class="line"><span>Netto-Umsatz</span><span>${usd(c.rev)}</span></div><div class="line total"><span>Provision</span><span>${usd(c.prov)}</span></div></div>`;
 },
 archiv(){
   const years={};
@@ -660,6 +709,11 @@ einstellungen(){
   <div class="card"><h2>Meine Daten</h2>${f("name","Vor- und Nachname")}${f("addr","Anschrift",1)}${f("email","E-Mail")}${f("taxId","Steuernummer / USt-IdNr.")}</div>
   <div class="card"><h2>Auszahlung an</h2>${f("holder","Kontoinhaber")}${f("iban","IBAN / Kontonummer")}${f("bic","BIC / SWIFT")}${f("bank","Bank")}${f("otherPay","Alternative (z. B. Wise, PayPal)")}</div>
   <div class="card"><h2>Kunde (Agentur)</h2>${f("cName","Name der Agentur")}${f("cAddr","Anschrift",1)}${f("cEmail","E-Mail")}${f("cTax","USt-IdNr. / Steuernummer")}</div>
+  <div class="card"><h2>Provision</h2>
+  <label>Freibetrag in $ (Netto-Umsatz pro Monat ohne Provision)<input inputmode="decimal" data-set="free" value="${esc(v.free??"2500")}"></label>
+  <p class="mute">Provision in % je Plattform (auf den Netto-Umsatz über dem Freibetrag):</p>
+  <div class="row">${PLATFORMS.map(p=>`<label>${p}<input inputmode="decimal" data-rate="${esc(p)}" value="${esc(v.rates?.[p]??"15")}"></label>`).join("")}</div>
+  <p class="mute">Der Freibetrag wird im Monat der Reihe nach aufgebraucht, danach zählt jeder Umsatz mit dem Satz seiner Plattform. Geänderte Werte gelten für Anzeigen und neue Rechnungen. Bereits erstellte Rechnungen bleiben unverändert, bis du sie unter „Erstellte Rechnungen“ korrigierst.</p></div>
   <div class="card"><h2>Zusatzbonus</h2><label class="check"><input type="checkbox" data-set="bonus" ${v.bonus?"checked":""}>Bonus auf der Rechnung ausweisen</label>
   <p class="mute">Monat ${invMonth.split("-").reverse().join("/")}: ${c.tier?`Stufe ab ${num(c.tier[0],0)} $ erreicht, ${num(c.tier[1],0)} € brutto`:"noch keine Stufe erreicht"}</p>
   <div class="wrap"><table><tr><th>Netto-Umsatz ab</th><th>Bonus brutto</th></tr>${[...TIERS].reverse().map(t=>`<tr><td>${num(t[0],0)} $</td><td>${num(t[1],0)} €</td></tr>`).join("")}</table></div></div>
@@ -769,6 +823,23 @@ const ACT={
     confirmDialog("Ausgewählte Daten endgültig löschen? Das lässt sich nicht rückgängig machen.","Löschen",()=>{for(const k of keys)db[k]=k==="adj"?{}:[];save();render();$("#wipeMsg").textContent="Gelöscht."});
   },
   cal(){exportCalendar(false)}, calall(){exportCalendar(true)},
+  calprev(){const [y,m]=kalMonth.split("-").map(Number);kalMonth=monthKey(new Date(y,m-2,1));render()},
+  calnext(){const [y,m]=kalMonth.split("-").map(Number);kalMonth=monthKey(new Date(y,m,1));render()},
+  calday(k){
+    const al=calc(kalMonth).alloc, shifts=db.shifts.filter(s=>dayKey(s.start)===k).sort((a,b)=>a.start-b.start);
+    const by={};let ms=0,net=0,comm=0;
+    const parts=shifts.map(s=>{
+      ms+=workMs(s);const pm=Math.round((((s.end||Date.now())-s.start)-workMs(s))/60000);
+      for(const x of s.sales){const a=al.map[x.id]||{base:0,comm:0},t=by[x.p]??={net:0,base:0,comm:0};t.net+=x.net;t.base+=a.base;t.comm+=a.comm;net+=x.net;comm+=a.comm}
+      return `<div class="line"><span>${hm(s.start)} bis ${s.end?hm(s.end):"läuft noch"} Uhr${pm?`<br><span class="mute">Pause ${pm} Min.</span>`:""}</span><span>${dur(workMs(s))} h <button data-act="edit" data-v="${s.id}" aria-label="Bearbeiten">✎</button></span></div>`;
+    }).join("");
+    const plats=Object.keys(by).map(p=>{const t=by[p];return `<div class="line"><span><b>${esc(p)}</b><br><span class="mute">Netto ${usd(t.net)} · ${pct(getRate(p))}${t.base<t.net?" · "+usd(t.base)+" provisionspflichtig":""}</span></span><span>${usd(Math.round(t.comm))}</span></div>`}).join("");
+    show(`<h2>${new Date(k+"T12:00").toLocaleDateString("de-DE",{weekday:"long",day:"numeric",month:"long"})}</h2>
+    <h2 class="month">Zeit</h2>${parts}<div class="line total"><span>Arbeitszeit</span><span>${dur(ms)} h</span></div>
+    <h2 class="month">Provision je Plattform</h2>${plats||'<p class="mute">An diesem Tag wurde kein Umsatz eingetragen.</p>'}
+    <div class="line total"><span>Provision gesamt</span><span>${usd(Math.round(comm))}</span></div><p class="mute">Netto-Umsatz des Tages ${usd(net)}. Der Freibetrag von ${usd(al.free)} wird im Monat der Reihe nach aufgebraucht.</p>
+    <p><button data-act="close" class="pri big">Schließen</button></p>`);
+  },
   resetadj(){delete db.adj[invMonth];save();render()},
   delplan(v){confirmDialog("Geplante Schicht löschen?","Löschen",()=>{db.plan=db.plan.filter(x=>x.id!==v);save();render()})},
   invoice:createInvoice,
@@ -796,6 +867,10 @@ function exportCalendar(all){
 
 /* ---------- PDF ---------- */
 let pending=null;
+function ctxProv(rev){
+  if(dctx?.id){const i=db.invoices.find(x=>x.id===dctx.id);return Math.round(Math.max(0,rev-(i.c.free??FREE_DEFAULT))*(i.c.blend??RATE_DEFAULT))}
+  return provFor(rev,calc(dctx.month));
+}
 function createInvoice(){
   const msg=t=>{$("#invMsg").textContent=t};
   const v=db.settings, month=invMonth, no=$("#invNo").value.trim(), c=billing(month);
@@ -823,7 +898,7 @@ async function confirmInvoice(){
   const rev=Math.round(r*100), prov=Math.round(p*100), a={};
   if(Math.round(h*100)!==Math.round(raw.h*100)) a.h=Math.round(h*100)/100;
   if(rev!==raw.rev) a.rev=rev;
-  if(prov!==Math.round(Math.max(0,rev-FREE)*PROV)) a.prov=prov;
+  if(prov!==provFor(rev,raw)) a.prov=prov;
   db.adj[month]=a;save();
   const c=billing(month), quarter=q==="ja";
   if(!c.h&&!c.prov&&!(v.bonus&&c.tier)&&!quarter) return err("Für diesen Monat gibt es nichts abzurechnen.");
@@ -849,7 +924,7 @@ async function confirmInvoice(){
   <div class="row"><button data-act="close">Schließen</button><button class="pri" data-act="getpdf">PDF speichern / teilen</button></div>`);
 }
 ACT.confirminvoice=confirmInvoice;
-const snapshot=c=>({h:c.h,rev:c.rev,prov:c.prov,pay:c.pay,base:c.base,tier:c.tier,provManual:c.provManual});
+const snapshot=c=>({h:c.h,rev:c.rev,prov:c.prov,pay:c.pay,base:c.base,tier:c.tier,provManual:c.provManual,free:c.free,blend:c.blend,rateTxt:c.rateTxt,byP:c.byP?c.byP.map(t=>({p:t.p,net:Math.round(t.net),base:Math.round(t.base),comm:Math.round(t.comm)})):null});
 /* PDF aus einer gespeicherten Rechnung erzeugen; setzt auch die Summe */
 function makePdf(rec){
   const {doc,total}=buildPdf(rec.c,rec.v,rec.month,rec.no,rec.fx,rec.quarter,rec.date);
@@ -874,7 +949,7 @@ ACT.saveinv=async()=>{
   const i=db.invoices.find(x=>x.id===dctx.id);
   const h=parseAmount($("#cH").value), r=parseAmount($("#cRev").value), p=parseAmount($("#cProv").value);
   if([h,r,p].some(Number.isNaN)) return err("Bitte bei Stunden, Umsatz und Provision gültige Zahlen eingeben.");
-  const rev=Math.round(r*100), prov=Math.round(p*100), hrs=Math.round(h*100)/100, autoProv=Math.round(Math.max(0,rev-FREE)*PROV);
+  const rev=Math.round(r*100), prov=Math.round(p*100), hrs=Math.round(h*100)/100, autoProv=Math.round(Math.max(0,rev-(i.c.free??FREE_DEFAULT))*(i.c.blend??RATE_DEFAULT));
   let fx=i.fx;
   const text=$("#cRate").value.trim();
   if(prov>0){
@@ -888,7 +963,7 @@ ACT.saveinv=async()=>{
     }
   }
   const rec={...i,fx,changed:dayKey(Date.now()),quarter:!!$("#cQ")?.checked,v:{...i.v,bonus:$("#cBonus").checked},
-    c:{h:hrs,rev,prov,pay:Math.round(hrs*RATE_H*100),base:Math.max(0,rev-FREE),tier:TIERS.find(t=>rev>=t[0]*100)||null,provManual:prov!==autoProv}};
+    c:{h:hrs,rev,prov,pay:Math.round(hrs*RATE_H*100),base:Math.max(0,rev-(i.c.free??FREE_DEFAULT)),free:i.c.free??FREE_DEFAULT,blend:i.c.blend??RATE_DEFAULT,rateTxt:i.c.rateTxt??"15 %",byP:null,tier:TIERS.find(t=>rev>=t[0]*100)||null,provManual:prov!==autoProv}};
   const total=makePdf(rec);
   db.invoices[db.invoices.indexOf(i)]=rec;
   const raw=calc(rec.month), a={};
@@ -920,7 +995,7 @@ function buildPdf(c,v,month,no,fx,quarter,date){
   let n=0,total=0;
   const item=(title,details,cents)=>{n++;total+=cents;font(10,true);t(n,L,y);t(title,32,y);font(10);t(eur(cents),R,y,{align:"right"});y+=5;font(9);y=block(details,32,y,125)+4};
   item("Arbeitszeit",[`${num(c.h)} Stunden x ${num(RATE_H)} €`],c.pay);
-  if(c.prov>0) item("Umsatzprovision 15 %",[!c.provManual&&`Netto-Umsatz ${usd(c.rev)} abzüglich Freibetrag ${usd(FREE)} = ${usd(c.base)}`,`Provision ${usd(c.prov)}, Kurs 1 EUR = ${num(fx.rate,4)} USD`],Math.round(c.prov/fx.rate));
+  if(c.prov>0) item("Umsatzprovision "+(c.rateTxt??"15 %"),[!c.provManual&&`Netto-Umsatz ${usd(c.rev)} abzüglich Freibetrag ${usd(c.free??FREE_DEFAULT)} = ${usd(c.base)}`,...(!c.provManual&&c.rateTxt==="je Plattform"&&c.byP?c.byP.filter(t=>t.comm>0).map(t=>`${t.p}: ${usd(t.base)} x ${pct(t.comm/t.base)} = ${usd(t.comm)}`):[]),`Provision ${usd(c.prov)}, Kurs 1 EUR = ${num(fx.rate,4)} USD`],Math.round(c.prov/fx.rate));
   if(v.bonus&&c.tier) item("Zusatzbonus (brutto)",[`Umsatz ${num(c.tier[0],0)} $ erreicht`],c.tier[1]*100);
   if(quarter) item("Quartalsbonus (brutto)",[`${quarterName(month)}: 300.000 $ Quartalsumsatz erreicht`],Q_BONUS*100);
   doc.line(L,y,R,y);y+=8;font(12,true);t("Rechnungsbetrag",32,y);t(eur(total),R,y,{align:"right"});y+=12;
@@ -937,8 +1012,9 @@ function buildPdf(c,v,month,no,fx,quarter,date){
 document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(b){e.preventDefault();ACT[b.dataset.act](b.dataset.v,b)}});
 document.addEventListener("input",e=>{
   const el=e.target;
-  if(el.id==="cRev"){const r=parseAmount(el.value);if(!Number.isNaN(r))$("#cProv").value=num(Math.round(Math.max(0,Math.round(r*100)-FREE)*PROV)/100)}
+  if(el.id==="cRev"){const r=parseAmount(el.value);if(!Number.isNaN(r))$("#cProv").value=num(ctxProv(Math.round(r*100))/100)}
   if(el.id==="gross"){const g=parseAmount(el.value);$("#preview").textContent="Netto: "+usd(g>0?netCents(g):0)}
+  if(el.dataset.rate){db.settings.rates[el.dataset.rate]=el.value;save()}
   if(el.dataset.set){db.settings[el.dataset.set]=el.type==="checkbox"?el.checked:el.value;save()}
 });
 document.addEventListener("change",e=>{
