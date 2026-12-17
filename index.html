@@ -482,8 +482,14 @@ const blank=()=>({settings:{bonus:false,tol:10},shifts:[],plan:[],adj:{},invoice
 let db=blank(), storageOk=true;
 try{const r=localStorage.getItem(KEY); if(r) db=Object.assign(blank(),JSON.parse(r));}catch(e){storageOk=false}
 if(!db.settings.rates||typeof db.settings.rates!=="object") db.settings.rates={};
+if(!db.settings.fees||typeof db.settings.fees!=="object") db.settings.fees={};
 if(!db.invoices) db.invoices=[]; if(!db.adj) db.adj={};
-function save(){try{localStorage.setItem(KEY,JSON.stringify(db));storageOk=true}catch(e){storageOk=false;alert("Speichern fehlgeschlagen. Bitte Datensicherung exportieren.")}}
+const VERSION="17.12.2026 Nr. 3";
+function save(){
+  try{const j=JSON.stringify(db);localStorage.setItem(KEY,j);storageOk=localStorage.getItem(KEY)===j}catch(e){storageOk=false}
+  const st=document.getElementById("saveState");
+  if(st){st.textContent=storageOk?"Gespeichert um "+new Date().toLocaleTimeString("de-DE"):"NICHT gespeichert. Der Browser blockiert das Speichern (privater Modus?).";st.style.color=storageOk?"":"var(--bad)"}
+}
 
 /* ---------- Helfer ---------- */
 const $=s=>document.querySelector(s);
@@ -497,7 +503,8 @@ const hm=t=>{const d=new Date(t);return pad(d.getHours())+":"+pad(d.getMinutes()
 const num=(n,d=2)=>n.toLocaleString("de-DE",{minimumFractionDigits:d,maximumFractionDigits:d});
 const usd=c=>num(c/100)+" $", eur=c=>num(c/100)+" €";
 const parseAmount=s=>{s=String(s).replace(/[\s$€]/g,"");if(s.includes(","))s=s.replace(/\./g,"").replace(",",".");else if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"");return /^\d+(\.\d+)?$/.test(s)?parseFloat(s):NaN};
-const netCents=gross=>Math.round(Math.round(gross*100)*(1-FEE));
+const getFee=p=>{const v=parseAmount(db.settings.fees?.[p]??"");return v>=0&&v<=100?v/100:FEE};
+const netCents=(gross,p)=>Math.round(Math.round(gross*100)*(1-getFee(p)));
 const open=()=>db.shifts.find(s=>!s.end);
 function workMs(s,now=Date.now()){const end=s.end||now;let p=0;for(const [a,b] of s.pauses||[])p+=Math.max(0,(b||end)-a);return Math.max(0,end-s.start-p)}
 const hours=ms=>ms/3600000;
@@ -709,6 +716,9 @@ einstellungen(){
   <div class="card"><h2>Meine Daten</h2>${f("name","Vor- und Nachname")}${f("addr","Anschrift",1)}${f("email","E-Mail")}${f("taxId","Steuernummer / USt-IdNr.")}</div>
   <div class="card"><h2>Auszahlung an</h2>${f("holder","Kontoinhaber")}${f("iban","IBAN / Kontonummer")}${f("bic","BIC / SWIFT")}${f("bank","Bank")}${f("otherPay","Alternative (z. B. Wise, PayPal)")}</div>
   <div class="card"><h2>Kunde (Agentur)</h2>${f("cName","Name der Agentur")}${f("cAddr","Anschrift",1)}${f("cEmail","E-Mail")}${f("cTax","USt-IdNr. / Steuernummer")}</div>
+  <p id="saveState" class="mute" role="status">Bereit</p>
+  <div class="card"><h2>Gebühren der Plattformen</h2><p class="mute">Prozent, die vom Brutto-Umsatz abgezogen werden. Gilt für neu eingetragene Umsätze. Bereits gespeicherte bleiben, wie sie sind.</p>
+  <div class="row">${PLATFORMS.map(p=>`<label>${p}<input inputmode="decimal" data-fee="${esc(p)}" value="${esc(v.fees?.[p]??"20")}"></label>`).join("")}</div></div>
   <div class="card"><h2>Provision</h2>
   <label>Freibetrag in $ (Netto-Umsatz pro Monat ohne Provision)<input inputmode="decimal" data-set="free" value="${esc(v.free??"2500")}"></label>
   <p class="mute">Provision in % je Plattform (auf den Netto-Umsatz über dem Freibetrag):</p>
@@ -724,7 +734,7 @@ einstellungen(){
   <label class="check"><input type="checkbox" class="wipe" value="adj">Handkorrekturen bei der Rechnung (${Object.keys(db.adj).filter(k=>Object.keys(db.adj[k]).length).length})</label>
   <label class="check"><input type="checkbox" class="wipe" value="invoices">Erstellte Rechnungen (${db.invoices.length})</label>
   <p><button class="del" data-act="wipe">Ausgewählte löschen</button></p><p id="wipeMsg" class="mute" role="status"></p></div>
-  <div class="card"><h2>Datensicherung</h2><p class="mute">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig, mindestens vor jeder Rechnung.</p><div class="row"><button data-act="export">Sicherung speichern</button><button data-act="import">Sicherung laden</button></div><input type="file" id="file" accept=".json,application/json" hidden></div>`;
+  <div class="card"><h2>Datensicherung</h2><p class="mute">App-Version: ${VERSION}</p><p class="mute">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig, mindestens vor jeder Rechnung.</p><div class="row"><button data-act="export">Sicherung speichern</button><button data-act="import">Sicherung laden</button></div><input type="file" id="file" accept=".json,application/json" hidden></div>`;
 }};
 
 /* ---------- Dialoge ---------- */
@@ -738,7 +748,7 @@ function platformDialog(){
   <p id="derr" class="mute" role="alert"></p><div class="row"><button data-act="close">Abbrechen</button><button class="pri" data-act="start">${s?"Speichern":"Login und Zeit starten"}</button></div>`);
 }
 function saleDialog(p){
-  show(`<h2>${esc(p)}</h2><label>Brutto-Umsatz in $<input id="gross" inputmode="decimal" autocomplete="off" placeholder="0,00"></label><p id="preview" class="total">Netto: 0,00 $</p><p class="mute">20 % Gebühren werden abgezogen.</p>
+  show(`<h2>${esc(p)}</h2><label>Brutto-Umsatz in $<input id="gross" inputmode="decimal" autocomplete="off" placeholder="0,00"></label><p id="preview" class="total">Netto: 0,00 $</p><p class="mute">${pct(getFee(p))} Gebühren werden abgezogen.</p>
   <p id="derr" class="mute" role="alert"></p><div class="row"><button data-act="close">Abbrechen</button><button class="pri" data-act="savesale">Speichern</button></div>`,{p});
   $("#gross").focus();
 }
@@ -774,7 +784,7 @@ const ACT={
   savesale(){
     const g=parseAmount($("#gross").value), s=open();
     if(!(g>0)) return err("Bitte einen Betrag eingeben, z. B. 125,50.");
-    s.sales.push({id:uid(),p:dctx.p,net:netCents(g),ts:Date.now()});save();close();render();tick();
+    s.sales.push({id:uid(),p:dctx.p,net:netCents(g,dctx.p),ts:Date.now()});save();close();render();tick();
   },
   delsale(v,el){
     const s=db.shifts.find(x=>x.id===el.dataset.s), x=s.sales.find(y=>y.id===v);
@@ -802,7 +812,7 @@ const ACT={
       if(s.end) s.pauses.forEach(p=>p[1]||(p[1]=s.end));
       s.edited=true;
     }
-    for(const {p,text} of entries){s.sales.push({id:uid(),p,net:netCents(parseAmount(text)),ts:s.start});if(!s.platforms.includes(p))s.platforms.push(p)}
+    for(const {p,text} of entries){s.sales.push({id:uid(),p,net:netCents(parseAmount(text),p),ts:s.start});if(!s.platforms.includes(p))s.platforms.push(p)}
     save();close();render();tick();
   },
   delshift(){const id=dctx.id;confirmDialog("Schicht mit allen Umsätzen löschen?","Löschen",()=>{db.shifts=db.shifts.filter(x=>x.id!==id);save();render()})},
@@ -1013,7 +1023,8 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
 document.addEventListener("input",e=>{
   const el=e.target;
   if(el.id==="cRev"){const r=parseAmount(el.value);if(!Number.isNaN(r))$("#cProv").value=num(ctxProv(Math.round(r*100))/100)}
-  if(el.id==="gross"){const g=parseAmount(el.value);$("#preview").textContent="Netto: "+usd(g>0?netCents(g):0)}
+  if(el.id==="gross"){const g=parseAmount(el.value);$("#preview").textContent="Netto: "+usd(g>0?netCents(g,dctx.p):0)}
+  if(el.dataset.fee){db.settings.fees[el.dataset.fee]=el.value;save()}
   if(el.dataset.rate){db.settings.rates[el.dataset.rate]=el.value;save()}
   if(el.dataset.set){db.settings[el.dataset.set]=el.type==="checkbox"?el.checked:el.value;save()}
 });
