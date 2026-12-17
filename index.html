@@ -484,7 +484,17 @@ try{const r=localStorage.getItem(KEY); if(r) db=Object.assign(blank(),JSON.parse
 if(!db.settings.rates||typeof db.settings.rates!=="object") db.settings.rates={};
 if(!db.settings.fees||typeof db.settings.fees!=="object") db.settings.fees={};
 if(!db.invoices) db.invoices=[]; if(!db.adj) db.adj={};
-const VERSION="17.12.2026 Nr. 4";
+let idbOk=null;
+const idbOpen=()=>new Promise((res,rej)=>{try{const r=indexedDB.open("schichtplan",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
+const idbPut=async v=>{const d=await idbOpen();return new Promise((res,rej)=>{const t=d.transaction("kv","readwrite");t.objectStore("kv").put(v,KEY);t.oncomplete=()=>{d.close();res()};t.onerror=()=>rej(t.error)})};
+const idbGet=async()=>{const d=await idbOpen();return new Promise((res,rej)=>{const q=d.transaction("kv").objectStore("kv").get(KEY);q.onsuccess=()=>{d.close();res(q.result)};q.onerror=()=>rej(q.error)})};
+function diag(){
+  const el=document.getElementById("diag");if(!el)return;
+  let ls="Fehler";try{localStorage.setItem("t","1");ls=localStorage.getItem("t")==="1"?"OK":"Fehler";localStorage.removeItem("t")}catch(e){}
+  const mode=(navigator.standalone||matchMedia("(display-mode: standalone)").matches)?"Home-Symbol":"Browser";
+  el.textContent=`Geöffnet über: ${mode} · Speicher 1: ${ls} · Speicher 2: ${idbOk===null?"wird geprüft":idbOk?"OK":"Fehler"}`;
+}
+const VERSION="17.12.2026 Nr. 5";
 /* Alle Felder der Einstellungen aus der Seite lesen und speichern */
 function collectSettings(){
   document.querySelectorAll("[data-set]").forEach(el=>{db.settings[el.dataset.set]=el.type==="checkbox"?el.checked:el.value});
@@ -492,7 +502,9 @@ function collectSettings(){
   document.querySelectorAll("[data-fee]").forEach(el=>{db.settings.fees[el.dataset.fee]=el.value});
 }
 function save(){
-  try{const j=JSON.stringify(db);localStorage.setItem(KEY,j);storageOk=localStorage.getItem(KEY)===j}catch(e){storageOk=false}
+  db.savedAt=Date.now(); let j="";
+  try{j=JSON.stringify(db);localStorage.setItem(KEY,j);storageOk=localStorage.getItem(KEY)===j}catch(e){storageOk=false}
+  idbPut(j||JSON.stringify(db)).then(()=>{idbOk=true;diag()}).catch(()=>{idbOk=false;diag()});
   const st=document.getElementById("saveState");
   if(st){st.textContent=storageOk?"Gespeichert um "+new Date().toLocaleTimeString("de-DE"):"NICHT gespeichert. Der Browser blockiert das Speichern (privater Modus?).";st.style.color=storageOk?"":"var(--bad)"}
 }
@@ -598,6 +610,7 @@ const TABS=[["schicht","Schicht"],["plan","Schichtplan"],["kalender","Kalender"]
 function render(){
   $("#nav").innerHTML=TABS.map(([k,l])=>`<button data-act="tab" data-v="${k}" ${tab===k?'aria-current="page"':""}>${l}</button>`).join("");
   $("#app").innerHTML=(storageOk?"":'<div class="msg">Dieser Browser speichert nichts. Bitte nicht im privaten Modus öffnen.</div>')+VIEWS[tab]();
+  diag();
 }
 function nextShift(){
   const now=Date.now();
@@ -741,7 +754,7 @@ einstellungen(){
   <label class="check"><input type="checkbox" class="wipe" value="adj">Handkorrekturen bei der Rechnung (${Object.keys(db.adj).filter(k=>Object.keys(db.adj[k]).length).length})</label>
   <label class="check"><input type="checkbox" class="wipe" value="invoices">Erstellte Rechnungen (${db.invoices.length})</label>
   <p><button class="del" data-act="wipe">Ausgewählte löschen</button></p><p id="wipeMsg" class="mute" role="status"></p></div>
-  <div class="card"><h2>Datensicherung</h2><p class="mute">App-Version: ${VERSION}</p><p class="mute">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig, mindestens vor jeder Rechnung.</p><div class="row"><button data-act="export">Sicherung speichern</button><button data-act="import">Sicherung laden</button></div><input type="file" id="file" accept=".json,application/json" hidden></div>`;
+  <div class="card"><h2>Datensicherung</h2><p class="mute">App-Version: ${VERSION}</p><p class="mute" id="diag">Speicher wird geprüft …</p><p class="mute">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig, mindestens vor jeder Rechnung.</p><div class="row"><button data-act="export">Sicherung speichern</button><button data-act="import">Sicherung laden</button></div><input type="file" id="file" accept=".json,application/json" hidden></div>`;
 }};
 
 /* ---------- Dialoge ---------- */
@@ -1056,6 +1069,13 @@ addEventListener("pagehide",()=>{if(tab==="einstellungen"&&document.querySelecto
 function tick(){const s=open(),el=$("#clock");if(!s||!el)return;const x=Math.floor(workMs(s)/1000);el.textContent=pad(Math.floor(x/3600))+":"+pad(Math.floor(x/60)%60)+":"+pad(x%60)}
 setInterval(tick,1000);
 render();tick();
+idbGet().then(j=>{
+  if(!j) return;
+  const o=JSON.parse(j); idbOk=true;
+  if((o.savedAt||0)>(db.savedAt||0)&&Array.isArray(o.shifts)){db=Object.assign(blank(),o);if(!db.settings.rates)db.settings.rates={};if(!db.settings.fees)db.settings.fees={};if(!db.invoices)db.invoices=[];if(!db.adj)db.adj={};
+    if(!document.querySelector("dialog[open]")&&!document.activeElement?.dataset?.set&&!document.activeElement?.dataset?.rate&&!document.activeElement?.dataset?.fee){render()}}
+  diag();
+}).catch(()=>{idbOk=false;diag()});
 </script>
 </body>
 </html>
